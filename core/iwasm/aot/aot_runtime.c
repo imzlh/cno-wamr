@@ -1133,6 +1133,8 @@ memory_instantiate(AOTModuleInstance *module_inst, AOTModuleInstance *parent,
     }
 
     memory_inst->module_type = Wasm_Module_AoT;
+    memory_inst->has_max_page_count = !!(memory->flags & MAX_PAGE_COUNT_FLAG);
+    memory_inst->declared_max_page_count = memory->max_page_count;
     memory_inst->num_bytes_per_page = num_bytes_per_page;
     memory_inst->cur_page_count = init_page_count;
     memory_inst->max_page_count = max_page_count;

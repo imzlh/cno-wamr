@@ -362,6 +362,7 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                    WASMMemoryInstance *memory, uint32 memory_idx,
                    uint32 num_bytes_per_page, uint32 init_page_count,
                    uint32 max_page_count, uint32 heap_size, uint32 flags,
+                   uint32 declared_max_page_count,
                    char *error_buf, uint32 error_buf_size)
 {
     WASMModule *module = module_inst->module;
@@ -529,6 +530,8 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
     }
 
     memory->module_type = Wasm_Module_Bytecode;
+    memory->has_max_page_count = !!(flags & MAX_PAGE_COUNT_FLAG);
+    memory->declared_max_page_count = declared_max_page_count;
     memory->num_bytes_per_page = num_bytes_per_page;
     memory->cur_page_count = init_page_count;
     memory->max_page_count = max_page_count;
@@ -616,13 +619,26 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
     for (i = 0; i < module->import_memory_count; i++, import++, memory++) {
         const WASMExternBinding *binding = find_extern_binding(
             args, WASM_IMPORT_EXPORT_KIND_MEMORY, i);
+#if WASM_ENABLE_MULTI_MODULE != 0
+        WASMMemory *linked_memory = import->u.memory.import_memory_linked;
+#endif
         uint32 num_bytes_per_page =
             import->u.memory.mem_type.num_bytes_per_page;
         uint32 init_page_count = import->u.memory.mem_type.init_page_count;
-        uint32 max_page_count = wasm_runtime_get_max_mem(
-            max_memory_pages, import->u.memory.mem_type.init_page_count,
-            import->u.memory.mem_type.max_page_count);
         uint32 flags = import->u.memory.mem_type.flags;
+        uint32 declared_max_page_count = import->u.memory.mem_type.max_page_count;
+#if WASM_ENABLE_MULTI_MODULE != 0
+        if (linked_memory && import->u.memory.import_module == NULL && !binding) {
+            num_bytes_per_page = linked_memory->num_bytes_per_page;
+            init_page_count = linked_memory->init_page_count;
+            declared_max_page_count = linked_memory->max_page_count;
+            flags = (flags & (MEMORY64_FLAG | SHARED_MEMORY_FLAG))
+                    | (linked_memory->flags & MAX_PAGE_COUNT_FLAG);
+        }
+#endif
+        bool has_max_page_count = !!(flags & MAX_PAGE_COUNT_FLAG);
+        uint32 max_page_count = wasm_runtime_get_max_mem(
+            max_memory_pages, init_page_count, declared_max_page_count);
         uint32 actual_heap_size = heap_size;
 
 #if WASM_ENABLE_MULTI_MODULE != 0
@@ -658,7 +674,10 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                 || source_memory->is_shared_memory
                        != !!(flags & SHARED_MEMORY_FLAG)
                 || source_memory->cur_page_count < init_page_count
-                || source_memory->max_page_count > max_page_count) {
+                || ((has_max_page_count
+                     && (!source_memory->has_max_page_count
+                         || source_memory->declared_max_page_count
+                                > declared_max_page_count)))) {
                 set_error_buf(error_buf, error_buf_size,
                               "incompatible imported memory binding");
                 memories_deinstantiate(module_inst, memories, memory_count);
@@ -678,12 +697,27 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                 return NULL;
             }
 
-            if (!(memories[mem_index++] = wasm_lookup_memory(
-                      module_inst_linked, import->u.memory.field_name))) {
+            WASMMemoryInstance *source_memory = wasm_lookup_memory(
+                module_inst_linked, import->u.memory.field_name);
+            if (!source_memory) {
                 set_error_buf(error_buf, error_buf_size, "unknown memory");
                 memories_deinstantiate(module_inst, memories, memory_count);
                 return NULL;
             }
+            if (source_memory->num_bytes_per_page != num_bytes_per_page
+                || source_memory->is_memory64 != !!(flags & MEMORY64_FLAG)
+                || source_memory->is_shared_memory != !!(flags & SHARED_MEMORY_FLAG)
+                || source_memory->cur_page_count < init_page_count
+                || (has_max_page_count
+                    && (!source_memory->has_max_page_count
+                        || source_memory->declared_max_page_count
+                               > declared_max_page_count))) {
+                set_error_buf(error_buf, error_buf_size,
+                              "incompatible imported memory binding");
+                memories_deinstantiate(module_inst, memories, memory_count);
+                return NULL;
+            }
+            memories[mem_index++] = source_memory;
         }
         else
 #endif
@@ -691,7 +725,8 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
             if (!(memories[mem_index] = memory_instantiate(
                       module_inst, parent, memory, mem_index,
                       num_bytes_per_page, init_page_count, max_page_count,
-                      actual_heap_size, flags, error_buf, error_buf_size))) {
+                      actual_heap_size, flags, declared_max_page_count,
+                      error_buf, error_buf_size))) {
                 memories_deinstantiate(module_inst, memories, memory_count);
                 return NULL;
             }
@@ -708,8 +743,9 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                   module_inst, parent, memory, mem_index,
                   module->memories[i].num_bytes_per_page,
                   module->memories[i].init_page_count, max_page_count,
-                  heap_size, module->memories[i].flags, error_buf,
-                  error_buf_size))) {
+                  heap_size, module->memories[i].flags,
+                  module->memories[i].max_page_count,
+                  error_buf, error_buf_size))) {
             memories_deinstantiate(module_inst, memories, memory_count);
             return NULL;
         }

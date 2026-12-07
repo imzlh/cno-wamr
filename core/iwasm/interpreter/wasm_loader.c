@@ -2644,6 +2644,7 @@ wasm_loader_resolve_table(const char *module_name, const char *table_name,
 static WASMMemory *
 wasm_loader_resolve_memory(const char *module_name, const char *memory_name,
                            uint32 init_page_count, uint32 max_page_count,
+                           uint32 flags,
                            char *error_buf, uint32 error_buf_size)
 {
     WASMModuleCommon *module_reg;
@@ -2676,7 +2677,9 @@ wasm_loader_resolve_memory(const char *module_name, const char *memory_name,
             &(module->memories[export->index - module->import_memory_count]);
     }
     if (memory->init_page_count < init_page_count
-        || memory->max_page_count > max_page_count) {
+        || ((flags & MAX_PAGE_COUNT_FLAG)
+            && (!(memory->flags & MAX_PAGE_COUNT_FLAG)
+                || memory->max_page_count > max_page_count))) {
         LOG_DEBUG("%s,%s failed type check(%d-%d), expected(%d-%d)",
                   module_name, memory_name, memory->init_page_count,
                   memory->max_page_count, init_page_count, max_page_count);
@@ -3110,15 +3113,10 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
         if (sub_module) {
             linked_memory = wasm_loader_resolve_memory(
                 sub_module_name, memory_name, declare_init_page_count,
-                declare_max_page_count, error_buf, error_buf_size);
+                declare_max_page_count, mem_flag, error_buf, error_buf_size);
             if (linked_memory) {
-                /**
-                 * reset with linked memory limit
-                 */
                 memory->import_module = sub_module;
                 memory->import_memory_linked = linked_memory;
-                declare_init_page_count = linked_memory->init_page_count;
-                declare_max_page_count = linked_memory->max_page_count;
             }
         }
     }

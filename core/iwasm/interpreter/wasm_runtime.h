@@ -117,16 +117,17 @@ struct WASMMemoryInstance {
     /* Whether the memory is shared */
     uint8 is_shared_memory;
 
-    /* Whether the memory has 64-bit memory addresses */
-    uint8 is_memory64;
+    /* Whether the memory has 64-bit memory addresses and a declared maximum. */
+    uint8 is_memory64 : 1;
+    uint8 has_max_page_count : 1;
+    uint8 _memory_flags : 6;
 
     /* Reference count of the memory instance:
          0: non-shared memory, > 0: shared memory */
     bh_atomic_16_t ref_count;
 
-    /* Four-byte paddings to ensure the layout of WASMMemoryInstance is the same
-     * in both 64-bit and 32-bit */
-    uint8 _paddings[4];
+    /* Declared maximum, distinct from the effective allocation limit below. */
+    uint32 declared_max_page_count;
 
     /* Number bytes per page */
     uint32 num_bytes_per_page;

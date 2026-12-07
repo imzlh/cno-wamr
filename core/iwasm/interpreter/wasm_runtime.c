@@ -801,6 +801,7 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
     for (i = 0; i < module->import_table_count; i++, import++) {
         const WASMExternBinding *binding = find_extern_binding(
             args, WASM_IMPORT_EXPORT_KIND_TABLE, i);
+        const WASMTableType *table_type = &import->u.table.table_type;
         uint32 max_size_fixed = 0;
 #if WASM_ENABLE_MULTI_MODULE != 0
         WASMTableInstance *table_inst_linked = NULL;
@@ -857,10 +858,14 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
         else
 #endif
         {
+#if WASM_ENABLE_MULTI_MODULE != 0
+            if (import->u.table.import_table_linked)
+                table_type = &import->u.table.import_table_linked->table_type;
+#endif
             /* in order to save memory, alloc resource as few as possible */
-            max_size_fixed = import->u.table.table_type.possible_grow
-                                 ? import->u.table.table_type.max_size
-                                 : import->u.table.table_type.init_size;
+            max_size_fixed = table_type->possible_grow
+                                 ? table_type->max_size
+                                 : table_type->init_size;
 
             /* it is a built-in table, every module has its own */
             total_size = offsetof(WASMTableInstance, elems);
@@ -901,7 +906,7 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
             table->elem_ref_type.elem_ref_type =
                 import->u.table.table_type.elem_ref_type;
 #endif
-            table->cur_size = import->u.table.table_type.init_size;
+            table->cur_size = table_type->init_size;
             table->max_size = max_size_fixed;
 #if WASM_ENABLE_GC == 0 && WASM_ENABLE_REF_TYPES != 0
             if (table->elem_type == VALUE_TYPE_FUNCREF && max_size_fixed > 0
@@ -1997,9 +2002,9 @@ lookup_post_instantiate_func(WASMModuleInstance *module_inst,
     return func;
 }
 
-static bool
-execute_post_instantiate_functions(WASMModuleInstance *module_inst,
-                                   bool is_sub_inst, WASMExecEnv *exec_env_main)
+bool
+wasm_initialize(WASMModuleInstance *module_inst, bool is_sub_inst,
+                WASMExecEnv *exec_env_main)
 {
     WASMFunctionInstance *start_func = module_inst->e->start_function;
     WASMFunctionInstance *initialize_func = NULL;
@@ -2074,9 +2079,11 @@ execute_post_instantiate_functions(WASMModuleInstance *module_inst,
                                       (WASMModuleInstanceCommon *)module_inst);
     }
     else {
+        exec_env = exec_env_main;
         /* Try using the existing exec_env */
 #ifdef OS_ENABLE_HW_BOUND_CHECK
-        exec_env = exec_env_tls;
+        if (!exec_env)
+            exec_env = exec_env_tls;
 #endif
 #if WASM_ENABLE_THREAD_MGR != 0
         if (!exec_env)
@@ -2831,15 +2838,17 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
     /* Calculate the size of table data */
     for (i = 0; i < module->import_table_count; i++) {
         WASMTableImport *import_table = &module->import_tables[i].u.table;
+        const WASMTableType *table_type = &import_table->table_type;
         table_size += offsetof(WASMTableInstance, elems);
 #if WASM_ENABLE_MULTI_MODULE != 0
+        if (!import_table->import_module && import_table->import_table_linked)
+            table_type = &import_table->import_table_linked->table_type;
         table_size += (uint64)sizeof(table_elem_type_t)
-                      * import_table->table_type.max_size;
+                      * table_type->max_size;
 #else
         table_size += (uint64)sizeof(table_elem_type_t)
-                      * (import_table->table_type.possible_grow
-                             ? import_table->table_type.max_size
-                             : import_table->table_type.init_size);
+                      * (table_type->possible_grow ? table_type->max_size
+                                                   : table_type->init_size);
 #endif
     }
     for (i = 0; i < module->table_count; i++) {
@@ -3717,8 +3726,8 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
                 &module_inst->e->functions[module->start_function];
     }
 
-    if (!execute_post_instantiate_functions(module_inst, is_sub_inst,
-                                            exec_env_main)) {
+    if (!(args->defer_initialize && !is_sub_inst)
+        && !wasm_initialize(module_inst, is_sub_inst, exec_env_main)) {
         set_error_buf(error_buf, error_buf_size, module_inst->cur_exception);
         goto fail;
     }

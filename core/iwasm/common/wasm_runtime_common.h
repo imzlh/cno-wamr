@@ -632,6 +632,7 @@ struct InstantiationArgs2 {
      * process-global native-symbol registry. */
     const struct WASMHostFunctionBinding *host_function_bindings;
     uint32 host_function_binding_count;
+    bool defer_initialize;
 #if WASM_ENABLE_LIBC_WASI != 0
     WASIArguments wasi;
 #endif

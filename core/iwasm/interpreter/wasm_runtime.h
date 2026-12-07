@@ -575,6 +575,10 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
                  const struct InstantiationArgs2 *args, char *error_buf,
                  uint32 error_buf_size);
 
+bool
+wasm_initialize(WASMModuleInstance *module_inst, bool is_sub_inst,
+                WASMExecEnv *exec_env_main);
+
 void
 wasm_dump_perf_profiling(const WASMModuleInstance *module_inst);
 

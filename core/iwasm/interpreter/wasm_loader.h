@@ -51,6 +51,10 @@ wasm_loader_load_from_sections(WASMSection *section_list, char *error_buf,
 void
 wasm_loader_unload(WASMModule *module);
 
+void
+wasm_loader_adjust_table_max_size(bool is_table64, uint32 init_size,
+                                  uint32 max_size_flag, uint32 *max_size);
+
 /**
  * Find address of related else opcode and end opcode of opcode block/loop/if
  * according to the start address of opcode.

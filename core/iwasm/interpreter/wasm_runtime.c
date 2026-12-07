@@ -826,19 +826,6 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                               "invalid imported table binding");
                 goto fail;
             }
-            if (table_inst_linked->elem_type
-                    != import->u.table.table_type.elem_type
-                || table_inst_linked->is_table64
-                       != !!(import->u.table.table_type.flags & TABLE64_FLAG)
-                || table_inst_linked->cur_size
-                       < import->u.table.table_type.init_size
-                || table_inst_linked->max_size
-                       > import->u.table.table_type.max_size) {
-                set_error_buf(error_buf, error_buf_size,
-                              "incompatible imported table binding");
-                goto fail;
-            }
-            total_size = offsetof(WASMTableInstance, elems);
         }
         else if (import->u.table.import_module) {
             if (!(module_inst_linked = get_sub_module_inst(
@@ -852,7 +839,20 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                 set_error_buf(error_buf, error_buf_size, "unknown table");
                 goto fail;
             }
-
+        }
+        if (table_inst_linked) {
+            if (table_inst_linked->elem_type != table_type->elem_type
+                || table_inst_linked->is_table64
+                       != !!(table_type->flags & TABLE64_FLAG)
+                || table_inst_linked->cur_size < table_type->init_size
+                || ((table_type->flags & MAX_TABLE_SIZE_FLAG)
+                    && (!table_inst_linked->has_max_size
+                        || table_inst_linked->declared_max_size
+                               > table_type->max_size))) {
+                set_error_buf(error_buf, error_buf_size,
+                              "incompatible imported table binding");
+                goto fail;
+            }
             total_size = offsetof(WASMTableInstance, elems);
         }
         else
@@ -876,8 +876,9 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
         tables[table_index++] = table;
 
 #if WASM_ENABLE_GC == 0
-        /* Set all elements to -1 to mark them as uninitialized elements */
-        memset(table, -1, (uint32)total_size);
+        for (uint32 element_index = 0; element_index < max_size_fixed;
+             element_index++)
+            table->elems[element_index] = NULL_REF;
 #else
         /* For GC, all elements have already been set to NULL_REF (0) as
            uninitialized elements */
@@ -897,6 +898,8 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
 #endif
             table->cur_size = table_inst_linked->cur_size;
             table->max_size = table_inst_linked->max_size;
+            table->has_max_size = table_inst_linked->has_max_size;
+            table->declared_max_size = table_inst_linked->declared_max_size;
         }
         else
 #endif
@@ -908,6 +911,8 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
 #endif
             table->cur_size = table_type->init_size;
             table->max_size = max_size_fixed;
+            table->has_max_size = !!(table_type->flags & MAX_TABLE_SIZE_FLAG);
+            table->declared_max_size = table_type->max_size;
 #if WASM_ENABLE_GC == 0 && WASM_ENABLE_REF_TYPES != 0
             if (table->elem_type == VALUE_TYPE_FUNCREF && max_size_fixed > 0
                 && !(table->func_owners = runtime_malloc(
@@ -950,8 +955,9 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
         tables[table_index++] = table;
 
 #if WASM_ENABLE_GC == 0
-        /* Set all elements to -1 to mark them as uninitialized elements */
-        memset(table, -1, (uint32)total_size);
+        for (uint32 element_index = 0; element_index < max_size_fixed;
+             element_index++)
+            table->elems[element_index] = NULL_REF;
 #else
         /* For GC, all elements have already been set to NULL_REF (0) as
            uninitialized elements */
@@ -975,6 +981,9 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
 #endif
         table->cur_size = module->tables[i].table_type.init_size;
         table->max_size = max_size_fixed;
+        table->has_max_size =
+            !!(module->tables[i].table_type.flags & MAX_TABLE_SIZE_FLAG);
+        table->declared_max_size = module->tables[i].table_type.max_size;
 
         table = (WASMTableInstance *)((uint8 *)table + (uint32)total_size);
     }
@@ -2558,12 +2567,12 @@ wasm_global_traverse_gc_rootset(WASMModuleInstance *module_inst, void *heap)
 static bool
 wasm_table_traverse_gc_rootset(WASMModuleInstance *module_inst, void *heap)
 {
-    WASMTableInstance **tables = module_inst->tables, *table;
+    WASMTableInstance *table;
     uint32 table_count = module_inst->table_count, i, j;
     WASMObjectRef gc_obj, *table_elems;
 
     for (i = 0; i < table_count; i++) {
-        table = tables[i];
+        table = wasm_get_table_inst(module_inst, i);
         table_elems = (WASMObjectRef *)table->elems;
         for (j = 0; j < table->cur_size; j++) {
             gc_obj = table_elems[j];
@@ -2841,15 +2850,15 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
         const WASMTableType *table_type = &import_table->table_type;
         table_size += offsetof(WASMTableInstance, elems);
 #if WASM_ENABLE_MULTI_MODULE != 0
+        if (import_table->import_module
+            || find_extern_binding(args, WASM_IMPORT_EXPORT_KIND_TABLE, i))
+            continue;
         if (!import_table->import_module && import_table->import_table_linked)
             table_type = &import_table->import_table_linked->table_type;
-        table_size += (uint64)sizeof(table_elem_type_t)
-                      * table_type->max_size;
-#else
+#endif
         table_size += (uint64)sizeof(table_elem_type_t)
                       * (table_type->possible_grow ? table_type->max_size
                                                    : table_type->init_size);
-#endif
     }
     for (i = 0; i < module->table_count; i++) {
         WASMTable *table = module->tables + i;
@@ -3281,7 +3290,8 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
     /* Initialize the table data with init expr */
     for (i = 0; i < module->table_count; i++) {
         WASMTable *table = module->tables + i;
-        WASMTableInstance *table_inst = module_inst->tables[i];
+        WASMTableInstance *table_inst =
+            wasm_get_table_inst(module_inst, module->import_table_count + i);
         table_elem_type_t *table_data;
         uint32 j;
 
@@ -3953,12 +3963,15 @@ wasm_lookup_global(const WASMModuleInstance *module_inst, const char *name)
 WASMTableInstance *
 wasm_lookup_table(const WASMModuleInstance *module_inst, const char *name)
 {
-    /**
-     * using a strong assumption that one module instance only has
-     * one table instance
-     */
-    (void)module_inst->export_tables;
-    return module_inst->tables[0];
+    const WASMModule *module = module_inst->module;
+    uint32 index;
+
+    for (index = 0; index < module->export_count; index++) {
+        const WASMExport *export = module->exports + index;
+        if (export->kind == EXPORT_KIND_TABLE && !strcmp(export->name, name))
+            return wasm_get_table_inst(module_inst, export->index);
+    }
+    return NULL;
 }
 
 #if WASM_ENABLE_TAGS != 0

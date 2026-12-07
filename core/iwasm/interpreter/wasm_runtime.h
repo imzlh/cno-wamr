@@ -176,7 +176,9 @@ struct WASMTableInstance {
     /* The element type */
     uint8 elem_type;
     uint8 is_table64;
-    uint8 __padding__[6];
+    uint8 has_max_size;
+    uint8 __padding__;
+    uint32 declared_max_size;
     union {
 #if WASM_ENABLE_GC != 0
         WASMRefType *elem_ref_type;

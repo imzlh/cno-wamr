@@ -2012,7 +2012,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 tbl_inst = wasm_get_table_inst(module, tbl_idx);
 
 #if WASM_ENABLE_GC == 0
-                elem_val = POP_I32();
+                elem_val = (uint32)POP_I32();
 #else
                 elem_val = POP_REF();
 #endif
@@ -5484,7 +5484,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
                         n = POP_I32();
 #if WASM_ENABLE_GC == 0
-                        init_val = POP_I32();
+                        init_val = (uint32)POP_I32();
 #else
                         init_val = POP_REF();
 #endif
@@ -5524,7 +5524,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
                         n = POP_I32();
 #if WASM_ENABLE_GC == 0
-                        fill_val = POP_I32();
+                        fill_val = (uint32)POP_I32();
 #else
                         fill_val = POP_REF();
 #endif

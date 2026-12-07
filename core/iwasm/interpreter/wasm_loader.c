@@ -2545,9 +2545,9 @@ fail:
     return false;
 }
 
-static void
-adjust_table_max_size(bool is_table64, uint32 init_size, uint32 max_size_flag,
-                      uint32 *max_size)
+void
+wasm_loader_adjust_table_max_size(bool is_table64, uint32 init_size,
+                                  uint32 max_size_flag, uint32 *max_size)
 {
     uint32 default_max_size;
 
@@ -2595,7 +2595,8 @@ wasm_loader_find_export(const WASMModule *module, const char *module_name,
 #if WASM_ENABLE_MULTI_MODULE != 0
 static WASMTable *
 wasm_loader_resolve_table(const char *module_name, const char *table_name,
-                          uint32 init_size, uint32 max_size, char *error_buf,
+                          uint32 init_size, uint32 max_size, uint32 flags,
+                          char *error_buf,
                           uint32 error_buf_size)
 {
     WASMModuleCommon *module_reg;
@@ -2627,7 +2628,9 @@ wasm_loader_resolve_table(const char *module_name, const char *table_name,
         table = &(module->tables[export->index - module->import_table_count]);
     }
     if (table->table_type.init_size < init_size
-        || table->table_type.max_size > max_size) {
+        || ((flags & MAX_TABLE_SIZE_FLAG)
+            && (!(table->table_type.flags & MAX_TABLE_SIZE_FLAG)
+                || table->table_type.max_size > max_size))) {
         LOG_DEBUG("%s,%s failed type check(%d-%d), expected(%d-%d)",
                   module_name, table_name, table->table_type.init_size,
                   table->table_type.max_size, init_size, max_size);
@@ -2918,8 +2921,9 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
             return false;
     }
 
-    adjust_table_max_size(is_table64, declare_init_size,
-                          table_flag & MAX_TABLE_SIZE_FLAG, &declare_max_size);
+    wasm_loader_adjust_table_max_size(is_table64, declare_init_size,
+                                      table_flag & MAX_TABLE_SIZE_FLAG,
+                                      &declare_max_size);
 
     *p_buf = p;
 
@@ -2931,13 +2935,8 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
         if (sub_module) {
             linked_table = wasm_loader_resolve_table(
                 sub_module_name, table_name, declare_init_size,
-                declare_max_size, error_buf, error_buf_size);
+                declare_max_size, table_flag, error_buf, error_buf_size);
             if (linked_table) {
-                /* reset with linked table limit */
-                declare_elem_type = linked_table->table_type.elem_type;
-                declare_init_size = linked_table->table_type.init_size;
-                declare_max_size = linked_table->table_type.max_size;
-                table_flag = linked_table->table_type.flags;
                 table->import_table_linked = linked_table;
                 table->import_module = sub_module;
             }
@@ -3452,9 +3451,10 @@ load_table(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
             return false;
     }
 
-    adjust_table_max_size(is_table64, table->table_type.init_size,
-                          table->table_type.flags & MAX_TABLE_SIZE_FLAG,
-                          &table->table_type.max_size);
+    wasm_loader_adjust_table_max_size(
+        is_table64, table->table_type.init_size,
+        table->table_type.flags & MAX_TABLE_SIZE_FLAG,
+        &table->table_type.max_size);
 
 #if WASM_ENABLE_WAMR_COMPILER != 0
     if (table->table_type.elem_type == VALUE_TYPE_EXTERNREF)

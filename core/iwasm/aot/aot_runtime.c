@@ -799,6 +799,9 @@ tables_instantiate(AOTModuleInstance *module_inst, AOTModule *module,
             tbl_inst->elem_type = import_table->table_type.elem_type;
             tbl_inst->is_table64 =
                 import_table->table_type.flags & TABLE64_FLAG;
+            tbl_inst->has_max_size =
+                !!(import_table->table_type.flags & MAX_TABLE_SIZE_FLAG);
+            tbl_inst->declared_max_size = import_table->table_type.max_size;
 #if WASM_ENABLE_GC != 0
             tbl_inst->elem_ref_type.elem_ref_type =
                 import_table->table_type.elem_ref_type;
@@ -810,6 +813,9 @@ tables_instantiate(AOTModuleInstance *module_inst, AOTModule *module,
             tbl_inst->max_size = aot_get_tbl_data_slots(table, false);
             tbl_inst->elem_type = table->table_type.elem_type;
             tbl_inst->is_table64 = table->table_type.flags & TABLE64_FLAG;
+            tbl_inst->has_max_size =
+                !!(table->table_type.flags & MAX_TABLE_SIZE_FLAG);
+            tbl_inst->declared_max_size = table->table_type.max_size;
 #if WASM_ENABLE_GC != 0
             tbl_inst->elem_ref_type.elem_ref_type =
                 table->table_type.elem_ref_type;
@@ -819,8 +825,9 @@ tables_instantiate(AOTModuleInstance *module_inst, AOTModule *module,
         /* Set all elements to -1 or NULL_REF to mark them as uninitialized
          * elements */
 #if WASM_ENABLE_GC == 0
-        memset(tbl_inst->elems, 0xff,
-               sizeof(table_elem_type_t) * tbl_inst->max_size);
+        for (uint32 element_index = 0; element_index < tbl_inst->max_size;
+             element_index++)
+            tbl_inst->elems[element_index] = NULL_REF;
 #else
         memset(tbl_inst->elems, 0x00,
                sizeof(table_elem_type_t) * tbl_inst->max_size);

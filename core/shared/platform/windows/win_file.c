@@ -9,6 +9,8 @@
 
 #include "pathcch.h"
 
+#include <wchar.h>
+
 #pragma comment(lib, "Pathcch.lib")
 
 #define CHECK_VALID_HANDLE_WITH_RETURN_VALUE(win_handle, ret)         \
@@ -178,6 +180,30 @@ get_absolute_filepath(HANDLE handle, const char *relative_path,
 
     if (error != __WASI_ESUCCESS)
         return error;
+
+    /* Keep host path parsing from interpreting a guest-relative `X:name`
+     * component as a path rooted at the host's current directory on drive X.
+     * It remains a relative component (and may name an NTFS stream) beneath
+     * the directory handle supplied by WASI. */
+    for (wchar_t *p = relative_wpath; *p != L'\0'; p++) {
+        if (*p == L'/')
+            *p = L'\\';
+    }
+    bool has_drive_prefix =
+        ((relative_wpath[0] >= L'A' && relative_wpath[0] <= L'Z')
+         || (relative_wpath[0] >= L'a' && relative_wpath[0] <= L'z'))
+        && relative_wpath[1] == L':';
+    if (relative_wpath[0] == L'\\'
+        || (has_drive_prefix && relative_wpath[2] == L'\\'))
+        return __WASI_ENOTCAPABLE;
+    if (has_drive_prefix) {
+        size_t relative_len = wcslen(relative_wpath);
+        if (relative_len + 3 > PATH_MAX)
+            return __WASI_ENAMETOOLONG;
+        wmemmove(relative_wpath + 2, relative_wpath, relative_len + 1);
+        relative_wpath[0] = L'.';
+        relative_wpath[1] = L'\\';
+    }
 
     HRESULT ret =
         PathCchCombine(absolute_path, buf_len, handle_path, relative_wpath);

@@ -1321,6 +1321,19 @@ path_get(wasm_exec_env_t exec_env, struct fd_table *curfds,
         return error;
     }
 
+#ifdef BH_PLATFORM_WINDOWS
+    /* WASI paths are relative to their directory descriptor. A Windows drive-
+     * absolute path would make PathCchCombine discard that directory and
+     * address the host filesystem directly. Refuse it before path traversal. */
+    if (((path[0] >= 'A' && path[0] <= 'Z')
+         || (path[0] >= 'a' && path[0] <= 'z'))
+        && path[1] == ':' && (path[2] == '/' || path[2] == '\\')) {
+        wasm_runtime_free(path);
+        fd_object_release(NULL, fo);
+        return __WASI_ENOTCAPABLE;
+    }
+#endif
+
 #if CONFIG_HAS_CAP_ENTER
     // Rely on the kernel to constrain access to automatically constrain
     // access to files stored underneath this directory.
